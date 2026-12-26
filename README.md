@@ -20,3 +20,7 @@ Suggested IPS settings: Temperature 6500K, Vivid OLED 1.10, Brightness -0.03, En
 
 ## Licence / source
 Luma3DS is GPLv3. This build's changes are in `source/vivid-oled-brightness-full.diff` (against the v13.5 + fs_patch 1.3 tree) with the modified `screen_filters.c`; full corresponding source is the official Luma3DS v13.5 source plus Core-2-Extreme's fs patch plus this diff. Credits: Luma3DS team, Core-2-Extreme. Unofficial build — not affiliated with or endorsed by the Luma3DS team.
+
+## Warning: fs_patch fast boot and free space
+
+The fs_patch fast boot is mainly useful with large SD cards (64 GB and above). Warning: with fs_patch, the free space shown by the system may not be the real remaining space. Calculate your free space yourself and always keep a safety margin. Do not fill your SD card completely.
