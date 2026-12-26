@@ -1,12 +1,8 @@
-# Luma3DS v13.5 fs_patch 1.3 + Vivid OLED + Brightness
+# Luma3DS v13.5 fs_patch 1.3 + Vibrant Colors + Brightness
+- **Vibrant Colors** screen filter (Rosalina > Screen filters > Advanced configuration): endpoint-preserving curve that makes LCD colors more vibrant/saturated with deeper blacks — deeper midtone colours, black stays black, white stays white. This is an approximation, not true saturation: the 3DS PDC LUT cannot mix R/G/B channels, and an LCD cannot become a true OLED.
+- **Brightness** control restored next to Vibrant Colors (-0.30 to +0.30).
 
-Unofficial Luma3DS build by **GoJo-San**, based on official **Luma3DS v13.5** with **Core-2-Extreme's fs boot-time patch 1.3**.
-
-## What it adds
-- **Vivid OLED** screen filter (Rosalina > Screen filters > Advanced configuration): endpoint-preserving curve — deeper midtone colours, black stays black, white stays white. This is an approximation, not true saturation: the 3DS PDC LUT cannot mix R/G/B channels, and an LCD cannot become a true OLED.
-- **Brightness** control restored next to Vivid OLED (-0.30 to +0.30).
-
-Suggested IPS settings: Temperature 6500K, Vivid OLED 1.10, Brightness -0.03, Enhance colors On, Invert Off. Too dark: Brightness -0.01. Whites too strong: -0.05. Stock look: Vivid OLED 1.00, Brightness 0.00.
+Suggested IPS settings: Temperature 6500K, Vibrant Colors 1.10, Brightness -0.03, Enhance colors On, Invert Off. Too dark: Brightness -0.01. Whites too strong: -0.05. Stock look: Vibrant Colors 1.00, Brightness 0.00.
 
 ## Install — payload-test first
 1. Back up your current `boot.firm` (SD root) and the whole `luma` folder to your phone/PC.
