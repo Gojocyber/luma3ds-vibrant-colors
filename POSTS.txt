@@ -1,0 +1,13 @@
+=== GBATemp title ===
+[Release] Luma3DS v13.5 fs_patch + Vivid OLED + Brightness (unofficial build)
+
+=== GBATemp / Reddit body ===
+Unofficial Luma3DS build by GoJo-San, based on official Luma3DS v13.5 + Core-2-Extreme's fs boot-time patch 1.3.
+
+Adds a Vivid OLED screen filter (Rosalina > Screen filters > Advanced configuration): deeper midtone colours with black staying black and white staying white, plus a restored Brightness control (-0.30 to +0.30). Honest note: this is an approximation, not true saturation — the 3DS PDC LUT cannot mix R/G/B channels, and an LCD cannot become a true OLED.
+
+Suggested IPS settings: 6500K, Vivid OLED 1.10, Brightness -0.03, Enhance colors On, Invert Off.
+
+Install: payload-test first. Back up boot.firm + luma folder, put the .firm in sd:/luma/payloads/, boot with START, save settings, boot from payloads again and confirm HOME + a game, only then replace root boot.firm. Rollback = restore your backup. Never touch NAND; no system update with this build.
+
+GPLv3: source diff included in the repo. Credits: Luma3DS team, Core-2-Extreme. Unofficial, not endorsed by the Luma3DS team.

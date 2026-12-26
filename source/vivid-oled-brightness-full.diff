@@ -1,0 +1,414 @@
+diff --git a/arm9/source/config.c b/arm9/source/config.c
+index 4c56e5d..7e5277a 100644
+--- a/arm9/source/config.c
++++ b/arm9/source/config.c
+@@ -324,7 +324,8 @@ static int encodedFloatToString(char *out, s64 val)
+         fracPart /= 10;
+     }
+ 
+-    int n = sprintf(out, "%lld", sign * intPart);
++    // Keep the minus sign for values in (-1, 0), e.g. brightness -0.05
++    int n = sprintf(out, "%s%lld", sign < 0 && intPart == 0 ? "-" : "", sign * intPart);
+     if (fracPart != 0) {
+         n += sprintf(out + n, ".%0*lld", (int)FLOAT_CONV_PRECISION, fracPart);
+ 
+@@ -511,6 +512,12 @@ static int configIniHandler(void* user, const char* section, const char* name, c
+             CHECK_PARSE_OPTION(parseDecFloatOption(&opt, value, 0, 8 * FLOAT_CONV_MULT));
+             cfg->topScreenFilter.contrastEnc[ch] = opt;
+             return 1;
++        } else if (strcmp(name, "screen_filters_top_brightness") == 0) {
++            s64 opt;
++            // Accept the old pre-13.5 range; Rosalina clamps to +-0.30 when loading
++            CHECK_PARSE_OPTION(parseDecFloatOption(&opt, value, -1 * FLOAT_CONV_MULT, 1 * FLOAT_CONV_MULT));
++            cfg->topScreenFilter.brightnessEnc = opt;
++            return 1;
+         } else if (strcmp(name, "screen_filters_top_invert") == 0) {
+             bool opt;
+             CHECK_PARSE_OPTION(parseBoolOption(&opt, value));
+@@ -531,6 +538,11 @@ static int configIniHandler(void* user, const char* section, const char* name, c
+             CHECK_PARSE_OPTION(parseDecFloatOption(&opt, value, 0, 8 * FLOAT_CONV_MULT));
+             cfg->bottomScreenFilter.contrastEnc[ch] = opt;
+             return 1;
++        } else if (strcmp(name, "screen_filters_bot_brightness") == 0) {
++            s64 opt;
++            CHECK_PARSE_OPTION(parseDecFloatOption(&opt, value, -1 * FLOAT_CONV_MULT, 1 * FLOAT_CONV_MULT));
++            cfg->bottomScreenFilter.brightnessEnc = opt;
++            return 1;
+         } else if (strcmp(name, "screen_filters_bot_invert") == 0) {
+             bool opt;
+             CHECK_PARSE_OPTION(parseBoolOption(&opt, value));
+@@ -626,12 +638,16 @@ static size_t saveLumaIniConfigToStr(char *out)
+     char topScreenFilterContrastStrs[3][32];
+     char bottomScreenFilterGammaStrs[3][32];
+     char bottomScreenFilterContrastStrs[3][32];
++    char topScreenFilterBrightnessStr[32];
++    char bottomScreenFilterBrightnessStr[32];
+     for (u32 ch = 0; ch < 3; ch++) {
+         encodedFloatToString(topScreenFilterGammaStrs[ch], cfg->topScreenFilter.gammaEnc[ch]);
+         encodedFloatToString(topScreenFilterContrastStrs[ch], cfg->topScreenFilter.contrastEnc[ch]);
+         encodedFloatToString(bottomScreenFilterGammaStrs[ch], cfg->bottomScreenFilter.gammaEnc[ch]);
+         encodedFloatToString(bottomScreenFilterContrastStrs[ch], cfg->bottomScreenFilter.contrastEnc[ch]);
+     }
++    encodedFloatToString(topScreenFilterBrightnessStr, cfg->topScreenFilter.brightnessEnc);
++    encodedFloatToString(bottomScreenFilterBrightnessStr, cfg->bottomScreenFilter.brightnessEnc);
+ 
+     int n = sprintf(
+         out, (const char *)config_template_ini,
+@@ -656,6 +672,7 @@ static size_t saveLumaIniConfigToStr(char *out)
+         bottomScreenFilterGammaStrs[0], bottomScreenFilterGammaStrs[1], bottomScreenFilterGammaStrs[2],
+         topScreenFilterContrastStrs[0], topScreenFilterContrastStrs[1], topScreenFilterContrastStrs[2],
+         bottomScreenFilterContrastStrs[0], bottomScreenFilterContrastStrs[1], bottomScreenFilterContrastStrs[2],
++        topScreenFilterBrightnessStr, bottomScreenFilterBrightnessStr,
+         (int)cfg->topScreenFilter.invert, (int)cfg->bottomScreenFilter.invert,
+ 
+         cfg->autobootTwlTitleId, (int)cfg->autobootCtrAppmemtype, (int)cfg->autobootCtrUseNs,
+@@ -813,6 +830,7 @@ bool readConfig(void)
+             configData.topScreenFilter.gammaEnc[ch] = 1 * FLOAT_CONV_MULT; // 1.0f
+             configData.topScreenFilter.contrastEnc[ch] = 1 * FLOAT_CONV_MULT; // 1.0f
+         }
++        configData.topScreenFilter.brightnessEnc = 0; // 0.0f, neutral
+         configData.bottomScreenFilter = configData.topScreenFilter;
+         configData.autobootTwlTitleId = AUTOBOOT_DEFAULT_TWL_TID;
+         ret = false;
+diff --git a/arm9/source/types.h b/arm9/source/types.h
+index 5addccf..d217eb3 100644
+--- a/arm9/source/types.h
++++ b/arm9/source/types.h
+@@ -66,6 +66,7 @@ typedef struct ScreenFiltersCfgData {
+     bool invert;
+     s64 gammaEnc[3];    // per-channel (R, G, B)
+     s64 contrastEnc[3]; // per-channel (R, G, B)
++    s64 brightnessEnc;  // restored pre-13.5 brightness offset
+ } ScreenFiltersCfgData;
+ 
+ typedef struct CfgData {
+diff --git a/k11_extension/include/globals.h b/k11_extension/include/globals.h
+index 8f43610..787d290 100644
+--- a/k11_extension/include/globals.h
++++ b/k11_extension/include/globals.h
+@@ -133,6 +133,7 @@ typedef struct ScreenFiltersCfgData {
+     bool invert;
+     s64 gammaEnc[3];    // per-channel (R, G, B)
+     s64 contrastEnc[3]; // per-channel (R, G, B)
++    s64 brightnessEnc;  // restored pre-13.5 brightness offset
+ } ScreenFiltersCfgData;
+ 
+ typedef struct CfwInfo
+diff --git a/k11_extension/source/svc/GetSystemInfo.c b/k11_extension/source/svc/GetSystemInfo.c
+index f58f444..e51d62e 100644
+--- a/k11_extension/source/svc/GetSystemInfo.c
++++ b/k11_extension/source/svc/GetSystemInfo.c
+@@ -111,6 +111,9 @@ Result GetSystemInfoHook(s64 *out, s32 type, s32 param)
+                 case 0x105:
+                     *out = cfwInfo.topScreenFilter.contrastEnc[0];
+                     break;
++                case 0x106:
++                    *out = cfwInfo.topScreenFilter.brightnessEnc;
++                    break;
+                 case 0x107:
+                     *out = (s64)cfwInfo.topScreenFilter.invert;
+                     break;
+@@ -123,6 +126,9 @@ Result GetSystemInfoHook(s64 *out, s32 type, s32 param)
+                 case 0x10A:
+                     *out = cfwInfo.bottomScreenFilter.contrastEnc[0];
+                     break;
++                case 0x10B:
++                    *out = cfwInfo.bottomScreenFilter.brightnessEnc;
++                    break;
+                 case 0x10C:
+                     *out = (s64)cfwInfo.bottomScreenFilter.invert;
+                     break;
+diff --git a/sysmodules/rosalina/include/menus/screen_filters.h b/sysmodules/rosalina/include/menus/screen_filters.h
+index 0279c68..ff56ce8 100644
+--- a/sysmodules/rosalina/include/menus/screen_filters.h
++++ b/sysmodules/rosalina/include/menus/screen_filters.h
+@@ -32,6 +32,8 @@ extern Menu screenFiltersMenu;
+ 
+ #define SCREEN_FILTER_MAX_GAMMA     4.0f
+ #define SCREEN_FILTER_MAX_CONTRAST  8.0f // contrast above 1 is a gain: channel values reaching 255 are clipped
++#define SCREEN_FILTER_MIN_BRIGHTNESS (-0.30f)
++#define SCREEN_FILTER_MAX_BRIGHTNESS   0.30f
+ 
+ typedef struct ScreenFilter {
+     u16 cct;
+@@ -39,6 +41,7 @@ typedef struct ScreenFilter {
+     u8 colorCurveCorrection;
+     float gamma[3];     // per-channel (R, G, B) gamma
+     float contrast[3];  // per-channel (R, G, B) contrast
++    float brightness;   // additive offset, as in pre-13.5 Luma (removed upstream, restored here)
+ } ScreenFilter;
+ 
+ extern ScreenFilter topScreenFilter;
+diff --git a/sysmodules/rosalina/source/luma_config.c b/sysmodules/rosalina/source/luma_config.c
+index d92f8cd..3a91361 100644
+--- a/sysmodules/rosalina/source/luma_config.c
++++ b/sysmodules/rosalina/source/luma_config.c
+@@ -196,6 +196,8 @@ static size_t LumaConfig_SaveLumaIniConfigToStr(char *out, const CfgData *cfg)
+     char topScreenFilterContrastStrs[3][32];
+     char bottomScreenFilterGammaStrs[3][32];
+     char bottomScreenFilterContrastStrs[3][32];
++    char topScreenFilterBrightnessStr[32];
++    char bottomScreenFilterBrightnessStr[32];
+     for (u32 ch = 0; ch < 3; ch++)
+     {
+         floatToString(topScreenFilterGammaStrs[ch], cfg->topScreenFilter.gamma[ch], 6, false);
+@@ -203,6 +205,8 @@ static size_t LumaConfig_SaveLumaIniConfigToStr(char *out, const CfgData *cfg)
+         floatToString(bottomScreenFilterGammaStrs[ch], cfg->bottomScreenFilter.gamma[ch], 6, false);
+         floatToString(bottomScreenFilterContrastStrs[ch], cfg->bottomScreenFilter.contrast[ch], 6, false);
+     }
++    floatToString(topScreenFilterBrightnessStr, cfg->topScreenFilter.brightness, 6, false);
++    floatToString(bottomScreenFilterBrightnessStr, cfg->bottomScreenFilter.brightness, 6, false);
+ 
+     int n = sprintf(
+         out, (const char *)config_template_ini,
+@@ -227,6 +231,7 @@ static size_t LumaConfig_SaveLumaIniConfigToStr(char *out, const CfgData *cfg)
+         bottomScreenFilterGammaStrs[0], bottomScreenFilterGammaStrs[1], bottomScreenFilterGammaStrs[2],
+         topScreenFilterContrastStrs[0], topScreenFilterContrastStrs[1], topScreenFilterContrastStrs[2],
+         bottomScreenFilterContrastStrs[0], bottomScreenFilterContrastStrs[1], bottomScreenFilterContrastStrs[2],
++        topScreenFilterBrightnessStr, bottomScreenFilterBrightnessStr,
+         (int)cfg->topScreenFilter.invert, (int)cfg->bottomScreenFilter.invert,
+ 
+         cfg->autobootTwlTitleId, (int)cfg->autobootCtrAppmemtype, (int)cfg->autobootCtrUseNs,
+diff --git a/sysmodules/rosalina/source/menus/screen_filters.c b/sysmodules/rosalina/source/menus/screen_filters.c
+index 4e78c5d..557ad74 100644
+--- a/sysmodules/rosalina/source/menus/screen_filters.c
++++ b/sysmodules/rosalina/source/menus/screen_filters.c
+@@ -44,6 +44,7 @@ static inline bool ScreenFiltersMenu_IsDefaultSettingsFilter(const ScreenFilter
+     bool ok = true;
+     ok = ok && filter->cct == 6500;
+     ok = ok && !filter->invert;
++    ok = ok && filter->brightness == 0.0f;
+     for (u32 ch = 0; ch < 3; ch++)
+     {
+         ok = ok && filter->gamma[ch] == 1.0f;
+@@ -376,7 +377,13 @@ static void ScreenFiltersMenu_ApplyColorSettings(bool top)
+     const u8 (*srgbTbl)[3] = filter->colorCurveCorrection == 2 ? ctrToSrgbTableBottom : ctrToSrgbTableTop;
+ 
+     // The output (in 0.0-1.0 range) of each channel ch is:
+-    //      c'_ch = (contrast_ch * wp_ch * (c / 255.0f))^gamma_ch
++    //      c'_ch = (contrast_ch * wp_ch * (c / 255.0f) + brightness)^gamma_ch
++    // Brightness is the additive offset from pre-13.5 Luma (removed upstream in the
++    // per-channel gamma/contrast rework, restored here). With brightness == 0 the
++    // optimized scale * c^gamma path below is used unchanged; a nonzero brightness
++    // cannot be factored that way, so that case falls back to a direct powf per
++    // entry, like the old implementation. Negative brightness pulls whites down
++    // without flattening the gamma/contrast curve that gives Vivid its punch.
+     // with wp being the white point from Redshift, and c the input color component (0-255). As contrast and
+     // white point are constant:
+     //      round(255 * c'_ch) = round(scale_ch * c^gamma_ch), scale_ch = 255 * (contrast_ch * wp_ch)^gamma_ch / 255^gamma_ch
+@@ -393,6 +400,21 @@ static void ScreenFiltersMenu_ApplyColorSettings(bool top)
+ 
+     float wp[3];
+     colorramp_get_white_point(wp, filter->cct);
++    float brightness = CLAMP(filter->brightness, SCREEN_FILTER_MIN_BRIGHTNESS, SCREEN_FILTER_MAX_BRIGHTNESS);
++    // Vivid OLED approx: the Vivid row stores the same value in gamma and contrast.
++    // Treat that bounded unified state as an endpoint-preserving curve instead of
++    // a contrast gain: black stays black, white is normalized back to white, and
++    // midtones/low color channels are pulled down more than strong channels, so
++    // colors look deeper without blowing out whites. This is still not true
++    // saturation because the PDC LUT cannot mix R/G/B channels.
++    bool vividOled = filter->gamma[0] > 1.001f && filter->gamma[0] <= 1.30f &&
++                     filter->gamma[1] == filter->gamma[0] && filter->gamma[2] == filter->gamma[0] &&
++                     filter->contrast[0] == filter->gamma[0] &&
++                     filter->contrast[1] == filter->gamma[0] && filter->contrast[2] == filter->gamma[0];
++    float vividStrength = vividOled ? filter->gamma[0] : 1.0f;
++    float vividWhiteNorm = vividOled ? powf(CLAMP(1.0f + brightness, 0.70f, 1.30f), vividStrength) : 1.0f;
++    bool useBrightness = brightness != 0.0f || vividOled;
++    static u8 blueLut[256]; // blue results for the brightness path (see below)
+ 
+     // Reuse one gamma table for all channels. Save red and green directly in bytes 0 and 1 of each packed word.
+     // Blue is computed last, so its rounded words (magic + n, not yet saturated) can overwrite the gamma table.
+@@ -411,7 +433,27 @@ static void ScreenFiltersMenu_ApplyColorSettings(bool top)
+     // instead of jumping from black to white
+     for (u32 ch = 0; ch < 3; ch++)
+     {
+-        float base = CLAMP(filter->contrast[ch], 0.0f, SCREEN_FILTER_MAX_CONTRAST) * wp[ch];
++        float base = (vividOled ? 1.0f : CLAMP(filter->contrast[ch], 0.0f, SCREEN_FILTER_MAX_CONTRAST)) * wp[ch];
++
++        if (useBrightness)
++        {
++            // Direct port of the pre-13.5 formula, per channel:
++            // level = clamp(base * (i / 255) + brightness, 0, 1) ^ gamma
++            // level == 0 stays 0 even at gamma == 0, matching the fast path.
++            for (u32 i = 0; i < 256; i++)
++            {
++                float level = CLAMP(base * (i / 255.0f) + brightness, 0.0f, 1.0f);
++                float out = level <= 0.0f ? 0.0f : powf(level, filter->gamma[ch]) / vividWhiteNorm;
++                out = CLAMP(out, 0.0f, 1.0f);
++                u8 byte = (u8)CLAMP((s32)(255.0f * out + 0.5f), 0, 255);
++                if (ch < 2)
++                    redGreenBytes[4 * i + ch] = byte;
++                else
++                    blueLut[i] = byte;
++            }
++            continue;
++        }
++
+         ScreenFiltersMenu_BuildGammaTable(gammaTable, filter->gamma[ch]);
+         float scale = base > 0.0f ? 255.0f * powf(base, filter->gamma[ch]) / gammaTable[255] : 0.0f;
+ 
+@@ -460,7 +502,7 @@ static void ScreenFiltersMenu_ApplyColorSettings(bool top)
+         {
+             u32 r = srgbTbl[redGreenBytes[4 * i + 0]][0];
+             u32 g = srgbTbl[redGreenBytes[4 * i + 1]][1];
+-            u32 b = srgbTbl[BLUE(i)][2];
++            u32 b = srgbTbl[useBrightness ? blueLut[i] : BLUE(i)][2];
+             *lutElem = ((b << 16) | (g << 8) | r) ^ invertMask;
+         }
+     }
+@@ -470,8 +512,8 @@ static void ScreenFiltersMenu_ApplyColorSettings(bool top)
+         // to reduce loop overhead while preserving the order of the volatile writes to the hardware LUT
+         for (u32 i = 0; i < 256; i += 2)
+         {
+-            u32 rg0 = packedRedGreen[i] & 0xFFFF, b0 = BLUE(i);
+-            u32 rg1 = packedRedGreen[i + 1] & 0xFFFF, b1 = BLUE(i + 1);
++            u32 rg0 = packedRedGreen[i] & 0xFFFF, b0 = useBrightness ? blueLut[i] : BLUE(i);
++            u32 rg1 = packedRedGreen[i + 1] & 0xFFFF, b1 = useBrightness ? blueLut[i + 1] : BLUE(i + 1);
+             *lutElem = ((b0 << 16) | rg0) ^ invertMask;
+             *lutElem = ((b1 << 16) | rg1) ^ invertMask;
+         }
+@@ -593,7 +635,7 @@ static float ScreenFiltersMenu_LoadFloatConfig(u32 id, float minVal, float maxVa
+     return val >= minVal && val <= maxVal ? val : defaultVal;
+ }
+ 
+-static void ScreenFiltersMenu_LoadFilterConfig(ScreenFilter *filter, u32 cctId, const u32 *gammaIds, const u32 *contrastIds, u32 invertId)
++static void ScreenFiltersMenu_LoadFilterConfig(ScreenFilter *filter, u32 cctId, const u32 *gammaIds, const u32 *contrastIds, u32 brightnessId, u32 invertId)
+ {
+     s64 out = 0;
+ 
+@@ -608,6 +650,11 @@ static void ScreenFiltersMenu_LoadFilterConfig(ScreenFilter *filter, u32 cctId,
+         filter->contrast[ch] = ScreenFiltersMenu_LoadFloatConfig(contrastIds[ch], 0.0f, SCREEN_FILTER_MAX_CONTRAST, 1.0f);
+     }
+ 
++    // Accept the old pre-13.5 range from config, clamp to the safe menu range.
++    // A config without brightness keys (e.g. saved by stock 13.5) gives 0.0f.
++    filter->brightness = CLAMP(ScreenFiltersMenu_LoadFloatConfig(brightnessId, -1.0f, 1.0f, 0.0f),
++                               SCREEN_FILTER_MIN_BRIGHTNESS, SCREEN_FILTER_MAX_BRIGHTNESS);
++
+     svcGetSystemInfo(&out, 0x10000, invertId);
+     filter->invert = (bool)out;
+ }
+@@ -620,8 +667,9 @@ void ScreenFiltersMenu_LoadConfig(void)
+     static const u32 bottomGammaIds[3] = { 0x109, 0x114, 0x115 };
+     static const u32 bottomContrastIds[3] = { 0x10A, 0x116, 0x117 };
+ 
+-    ScreenFiltersMenu_LoadFilterConfig(&topScreenFilter, 0x102, topGammaIds, topContrastIds, 0x107);
+-    ScreenFiltersMenu_LoadFilterConfig(&bottomScreenFilter, 0x108, bottomGammaIds, bottomContrastIds, 0x10C);
++    // Brightness IDs 0x106/0x10B are the original pre-13.5 ones, restored in the k11 extension
++    ScreenFiltersMenu_LoadFilterConfig(&topScreenFilter, 0x102, topGammaIds, topContrastIds, 0x106, 0x107);
++    ScreenFiltersMenu_LoadFilterConfig(&bottomScreenFilter, 0x108, bottomGammaIds, bottomContrastIds, 0x10B, 0x10C);
+ 
+     // Color curve correction ("enhance screen colors") settings are stored in MCU (LumaConfig_LoadMcuConfig must have been called)
+     topScreenFilter.colorCurveCorrection = (lumaMcuConfig.flags & MCUCFG_FLAG_ENHANCE_TOP_SCREEN_COLORS) ? 1 : 0;
+@@ -662,18 +710,45 @@ void ScreenFiltersMenu_RestoreBottomScreenColorCurve(void)
+     ScreenFiltersMenu_SetColorCurveCorrection(false, 0);
+ }
+ 
+-// Temperature, gamma, contrast, invert. When split, gamma and contrast lines show all three channels
+-// (R, G, B), and only the selected channel is edited
++// Temperature, gamma, contrast, vivid approximation, brightness, invert. When split, gamma and contrast lines show
++// all three channels (R, G, B), and only the selected channel is edited. Vivid is not true saturation:
++// the PDC LUT cannot mix R/G/B channels, so it is a bounded gamma+contrast approximation stored in the
++// existing gamma/contrast config values. Adjusting Vivid therefore unifies gamma and contrast;
++// ApplyColorSettings detects that state and uses an endpoint-preserving Vivid OLED curve.
+ enum
+ {
+     SCREEN_FILTER_FIELD_TEMPERATURE = 0,
+     SCREEN_FILTER_FIELD_GAMMA,
+     SCREEN_FILTER_FIELD_CONTRAST,
++    SCREEN_FILTER_FIELD_VIVID,
++    SCREEN_FILTER_FIELD_BRIGHTNESS,
+     SCREEN_FILTER_FIELD_INVERT,
+ 
+     SCREEN_FILTER_NUM_FIELDS_PER_SCREEN,
+ };
+ 
++#define SCREEN_FILTER_VIVID_MIN 1.00f
++#define SCREEN_FILTER_VIVID_MAX 1.30f
++
++static float ScreenFiltersMenu_GetVivid(const ScreenFilter *filter)
++{
++    float vivid = (filter->gamma[0] + filter->contrast[0]) * 0.5f;
++    return CLAMP(vivid, SCREEN_FILTER_VIVID_MIN, SCREEN_FILTER_VIVID_MAX);
++}
++
++static void ScreenFiltersMenu_StepVivid(ScreenFilter *filter, int mult)
++{
++    if (mult == 0)
++        return;
++    float vivid = CLAMP(ScreenFiltersMenu_GetVivid(filter) + 0.01f * mult,
++                        SCREEN_FILTER_VIVID_MIN, SCREEN_FILTER_VIVID_MAX);
++    for (u32 ch = 0; ch < 3; ch++)
++    {
++        filter->gamma[ch] = vivid;
++        filter->contrast[ch] = vivid;
++    }
++}
++
+ static bool ScreenFiltersMenu_IsUnified(const ScreenFilter *filter)
+ {
+     return filter->gamma[1] == filter->gamma[0] && filter->gamma[2] == filter->gamma[0] &&
+@@ -719,6 +794,16 @@ static void ScreenFiltersMenu_AdvancedConfigurationChangeValue(int pos, int mult
+             ScreenFiltersMenu_StepChannel(filter->contrast, mult, SCREEN_FILTER_MAX_CONTRAST, split, channel);
+             ScreenFiltersMenu_StepChannel(otherFilter->contrast, otherMult, SCREEN_FILTER_MAX_CONTRAST, split, channel);
+             break;
++        case SCREEN_FILTER_FIELD_VIVID:
++            ScreenFiltersMenu_StepVivid(filter, mult);
++            ScreenFiltersMenu_StepVivid(otherFilter, otherMult);
++            break;
++        case SCREEN_FILTER_FIELD_BRIGHTNESS:
++            filter->brightness = CLAMP(filter->brightness + 0.01f * mult,
++                                       SCREEN_FILTER_MIN_BRIGHTNESS, SCREEN_FILTER_MAX_BRIGHTNESS);
++            otherFilter->brightness = CLAMP(otherFilter->brightness + 0.01f * otherMult,
++                                            SCREEN_FILTER_MIN_BRIGHTNESS, SCREEN_FILTER_MAX_BRIGHTNESS);
++            break;
+         case SCREEN_FILTER_FIELD_INVERT:
+             filter->invert = !filter->invert;
+             otherFilter->invert = sync ? !otherFilter->invert : otherFilter->invert;
+@@ -772,6 +857,16 @@ static u32 ScreenFiltersMenu_AdvancedConfigurationHelper(const ScreenFilter *fil
+     Draw_DrawCharacter(10, posY, COLOR_TITLE, pos == offset + SCREEN_FILTER_FIELD_CONTRAST ? '>' : ' ');
+     posY = ScreenFiltersMenu_AdvancedConfigurationDrawChannels(posY, "Contrast:", filter->contrast, pos == offset + SCREEN_FILTER_FIELD_CONTRAST, split, channel);
+ 
++    char vividBuf[64];
++    floatToString(vividBuf, ScreenFiltersMenu_GetVivid(filter), 2, true);
++    Draw_DrawCharacter(10, posY, COLOR_TITLE, pos == offset + SCREEN_FILTER_FIELD_VIVID ? '>' : ' ');
++    posY = Draw_DrawFormattedString(30, posY, COLOR_WHITE, "Vivid OLED:  %13s           \n", vividBuf);
++
++    char brightnessBuf[64];
++    floatToString(brightnessBuf, filter->brightness, 2, true);
++    Draw_DrawCharacter(10, posY, COLOR_TITLE, pos == offset + SCREEN_FILTER_FIELD_BRIGHTNESS ? '>' : ' ');
++    posY = Draw_DrawFormattedString(30, posY, COLOR_WHITE, "Brightness:  %13s           \n", brightnessBuf);
++
+     Draw_DrawCharacter(10, posY, COLOR_TITLE, pos == offset + SCREEN_FILTER_FIELD_INVERT ? '>' : ' ');
+     posY = Draw_DrawFormattedString(30, posY, COLOR_WHITE, "Invert:      %13s    \n", filter->invert ? "true" : "false");
+ 
+@@ -796,20 +891,20 @@ void ScreenFiltersMenu_AdvancedConfiguration(void)
+     do
+     {
+         Draw_Lock();
+-        Draw_DrawString(10, 10, COLOR_TITLE, "Screen filters menu");
++        Draw_DrawString(10, 4, COLOR_TITLE, "Screen filters menu");
+ 
+-        posY = 30;
+-        posY = Draw_DrawString(10, posY, COLOR_WHITE, "Use left/right to increase/decrease the sel. value.\n");
+-        posY = Draw_DrawString(10, posY, COLOR_WHITE, "Hold R to change the value faster.\n");
+-        posY = Draw_DrawString(10, posY, COLOR_WHITE, "Press X to select R/G/B channel (when split).\n") + SPACING_Y;
+-        posY = Draw_DrawFormattedString(10, posY, COLOR_WHITE, "Update both screens: %s (L to toggle)   \n", sync ? "yes" : "no");
+-        posY = Draw_DrawFormattedString(10, posY, COLOR_WHITE, "Per-channel gamma/contrast: %s (Y to toggle)   \n", split ? "yes" : "no") + SPACING_Y;
++        // Compact header: with 6 fields per screen (incl. restored Brightness),
++        // the stock header pushed the bottom screen's last rows off the 240px screen
++        posY = 18;
++        posY = Draw_DrawString(10, posY, COLOR_WHITE, "Left/right: change value. Hold R: faster.\n");
++        posY = Draw_DrawString(10, posY, COLOR_WHITE, "Press X to select R/G/B channel (when split).\n");
++        posY = Draw_DrawFormattedString(10, posY, COLOR_WHITE, "Both screens: %s (L)  Per-channel: %s (Y)   \n", sync ? "yes" : "no", split ? "yes" : "no") + 4;
+ 
+         posY = Draw_DrawString(10, posY, COLOR_WHITE, "Top screen:\n");
+-        posY = ScreenFiltersMenu_AdvancedConfigurationHelper(&topScreenFilter, 0, pos, posY, split, channel) + SPACING_Y;
++        posY = ScreenFiltersMenu_AdvancedConfigurationHelper(&topScreenFilter, 0, pos, posY, split, channel) + 4;
+ 
+         posY = Draw_DrawString(10, posY, COLOR_WHITE, "Bottom screen:\n");
+-        posY = ScreenFiltersMenu_AdvancedConfigurationHelper(&bottomScreenFilter, SCREEN_FILTER_NUM_FIELDS_PER_SCREEN, pos, posY, split, channel) + SPACING_Y;
++        posY = ScreenFiltersMenu_AdvancedConfigurationHelper(&bottomScreenFilter, SCREEN_FILTER_NUM_FIELDS_PER_SCREEN, pos, posY, split, channel);
+ 
+         input = waitInputWithTimeoutEx(&held, -1);
+         mult = (held & KEY_R) ? 10 : 1;
